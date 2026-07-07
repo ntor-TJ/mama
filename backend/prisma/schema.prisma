@@ -1,0 +1,707 @@
+// Mama backend schema — PostgreSQL via Prisma.
+// PII (mobile/email) stored as *_encrypted (AES-256-GCM) + *_hash (HMAC-SHA256).
+// Ledgers (entitlements, consent_records, audit_logs) are append-only by policy.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+enum RiderStatus {
+  pending
+  active
+  suspended
+  deletion_requested
+  deleted
+}
+
+enum OtpChannel {
+  mobile
+  email
+}
+
+enum OtpPurpose {
+  onboarding
+  weekly_reverify
+  app_lock_reset
+  login
+}
+
+enum OtpStatus {
+  pending
+  verified
+  expired
+  failed
+}
+
+enum AppLockMethod {
+  pin
+  pattern
+  biometric
+}
+
+enum ConsentKind {
+  terms
+  privacy
+}
+
+enum ConsentPermissionStatus {
+  accepted
+  withdrawn
+}
+
+enum EntitlementSource {
+  signup_verified
+  share_challenge
+  social_post
+  verified_referral
+  admin_grant
+}
+
+enum EntitlementStatus {
+  active
+  expired
+  revoked
+  frozen
+}
+
+enum ChallengeStatus {
+  in_progress
+  completed
+}
+
+enum ReferralStatus {
+  pending
+  otp_verified
+  verified_active
+  fraud_blocked
+}
+
+enum Platform {
+  uber
+  ola
+  rapido
+  custom
+}
+
+enum RideSessionStatus {
+  active
+  completed
+  abandoned
+}
+
+enum LocationSource {
+  gps
+  coarse
+  manual
+  denied
+  unknown
+}
+
+enum EarningsSource {
+  manual
+  notification
+  import
+  admin_adjusted
+}
+
+enum AdminRole {
+  super_admin
+  ops_admin
+  growth_admin
+  data_analyst
+  support
+}
+
+enum ActorType {
+  rider
+  admin
+  system
+}
+
+enum ExportStatus {
+  pending
+  processing
+  ready
+  failed
+}
+
+enum FraudReviewStatus {
+  open
+  false_positive
+  restrict_account
+  hold_credit
+  release_credit
+}
+
+enum DeletionStatus {
+  requested
+  in_progress
+  completed
+  rejected
+}
+
+// ─────────────────────────────── Core / Rider ───────────────────────────────
+
+model Rider {
+  id               String      @id @default(cuid())
+  name             String?
+  mobileHash       String?     @unique @map("mobile_hash")
+  mobileEncrypted  String?     @map("mobile_encrypted")
+  emailHash        String?     @unique @map("email_hash")
+  emailEncrypted   String?     @map("email_encrypted")
+  city             String?
+  vehicleType      String?     @map("vehicle_type")
+  locale           String      @default("en")
+  status           RiderStatus @default(pending)
+  mobileVerifiedAt DateTime?   @map("mobile_verified_at")
+  emailVerifiedAt  DateTime?   @map("email_verified_at")
+  referralCode     String?     @unique @map("referral_code")
+  createdAt        DateTime    @default(now()) @map("created_at")
+  updatedAt        DateTime    @updatedAt @map("updated_at")
+
+  devices          RiderDevice[]
+  otpChallenges    OtpChallenge[]
+  authSessions     AuthSession[]
+  appLock          AppLockConfig?
+  weeklyChecks     WeeklyVerification[]
+  consentRecords   ConsentRecord[]
+  consentPerms     ConsentPermissionState[]
+  entitlements     Entitlement[]
+  shareChallenges  ShareChallenge[]
+  shareIntents     ShareIntentEvent[]
+  referralsMade    Referral[]  @relation("referrer")
+  referralsGot     Referral[]  @relation("referee")
+  rideSessions     RideSession[]
+  rideEvents       RideEvent[]
+  earnings         EarningsEntry[]
+  events           RiderEvent[]
+  notifications    NotificationEvent[]
+  locationPings    LocationPing[]
+  deletionRequests DeletionRequest[]
+  fraudSignals     FraudSignal[]
+
+  @@map("riders")
+}
+
+model RiderDevice {
+  id         String   @id @default(cuid())
+  riderId    String   @map("rider_id")
+  installId  String   @map("install_id")
+  deviceHash String   @map("device_hash")
+  osVersion  String?  @map("os_version")
+  appVersion String?  @map("app_version")
+  status     String   @default("active")
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@unique([riderId, installId])
+  @@index([deviceHash])
+  @@map("rider_devices")
+}
+
+// ─────────────────────────────── Auth / OTP ───────────────────────────────
+
+model OtpChallenge {
+  id          String     @id @default(cuid())
+  riderId     String?    @map("rider_id")
+  channel     OtpChannel
+  targetHash  String     @map("target_hash")
+  otpHash     String     @map("otp_hash")
+  purpose     OtpPurpose @default(onboarding)
+  expiresAt   DateTime   @map("expires_at")
+  attempts    Int        @default(0)
+  maxAttempts Int        @default(5) @map("max_attempts")
+  status      OtpStatus  @default(pending)
+  deviceHash  String?    @map("device_hash")
+  ipHash      String?    @map("ip_hash")
+  createdAt   DateTime   @default(now()) @map("created_at")
+  verifiedAt  DateTime?  @map("verified_at")
+
+  rider Rider? @relation(fields: [riderId], references: [id])
+
+  @@index([targetHash, channel, status])
+  @@index([riderId])
+  @@map("otp_challenges")
+}
+
+model AuthSession {
+  id               String    @id @default(cuid())
+  riderId          String    @map("rider_id")
+  deviceId         String    @map("device_id")
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  issuedAt         DateTime  @default(now()) @map("issued_at")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId])
+  @@map("auth_sessions")
+}
+
+model AppLockConfig {
+  id             String        @id @default(cuid())
+  riderId        String        @unique @map("rider_id")
+  method         AppLockMethod
+  secretHash     String        @map("secret_hash")
+  biometricOptIn Boolean       @default(false) @map("biometric_opt_in")
+  failedAttempts Int           @default(0) @map("failed_attempts")
+  lockedUntil    DateTime?     @map("locked_until")
+  updatedAt      DateTime      @updatedAt @map("updated_at")
+  createdAt      DateTime      @default(now()) @map("created_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@map("app_lock_configs")
+}
+
+model WeeklyVerification {
+  id          String    @id @default(cuid())
+  riderId     String    @map("rider_id")
+  weekStart   DateTime  @map("week_start") @db.Date
+  dueAt       DateTime  @map("due_at")
+  completedAt DateTime? @map("completed_at")
+  channel     OtpChannel?
+  status      OtpStatus @default(pending)
+  createdAt   DateTime  @default(now()) @map("created_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@unique([riderId, weekStart])
+  @@index([riderId, status])
+  @@map("weekly_verifications")
+}
+
+// ─────────────────────────────── Consent ───────────────────────────────
+
+model ConsentVersion {
+  id          String      @id @default(cuid())
+  kind        ConsentKind
+  version     String
+  language    String      @default("en")
+  textHash    String      @map("text_hash")
+  url         String?
+  effectiveAt DateTime    @map("effective_at")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  @@unique([kind, version, language])
+  @@map("consent_versions")
+}
+
+model ConsentRecord {
+  id             String    @id @default(cuid())
+  riderId        String    @map("rider_id")
+  termsVersion   String    @map("terms_version")
+  privacyVersion String    @map("privacy_version")
+  dataCategories String[]  @map("data_categories")
+  scopes         String[]
+  locale         String    @default("en")
+  deviceId       String?   @map("device_id")
+  ipHash         String?   @map("ip_hash")
+  acceptedAt     DateTime  @default(now()) @map("accepted_at")
+  withdrawnAt    DateTime? @map("withdrawn_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId])
+  @@map("consent_records")
+}
+
+model ConsentPermissionState {
+  id             String                  @id @default(cuid())
+  riderId        String                  @map("rider_id")
+  consentVersion String                  @map("consent_version")
+  category       String
+  status         ConsentPermissionStatus @default(accepted)
+  sourceScreen   String?                 @map("source_screen")
+  acceptedAt     DateTime?               @map("accepted_at")
+  withdrawnAt    DateTime?               @map("withdrawn_at")
+  createdAt      DateTime                @default(now()) @map("created_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@unique([riderId, category])
+  @@map("consent_permission_state")
+}
+
+// ─────────────────────────────── Entitlement / Growth ───────────────────────────────
+
+model Entitlement {
+  id            String            @id @default(cuid())
+  riderId       String            @map("rider_id")
+  source        EntitlementSource
+  sourceEventId String?           @map("source_event_id")
+  startAt       DateTime          @map("start_at")
+  endAt         DateTime          @map("end_at")
+  status        EntitlementStatus @default(active)
+  grantedBy     String?           @map("granted_by")
+  reason        String?
+  createdAt     DateTime          @default(now()) @map("created_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, status])
+  @@index([endAt])
+  @@map("entitlements")
+}
+
+model ShareChallenge {
+  id                 String          @id @default(cuid())
+  riderId            String          @map("rider_id")
+  status             ChallengeStatus @default(in_progress)
+  validShareCount    Int             @default(0) @map("valid_share_count")
+  requiredShareCount Int             @default(5) @map("required_share_count")
+  startedAt          DateTime        @default(now()) @map("started_at")
+  completedAt        DateTime?       @map("completed_at")
+  entitlementId      String?         @map("entitlement_id")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, status])
+  @@map("share_challenges")
+}
+
+model ShareIntentEvent {
+  id              String   @id @default(cuid())
+  riderId         String   @map("rider_id")
+  referralCode    String   @map("referral_code")
+  channel         String?
+  templateVersion String?  @map("template_version")
+  idempotencyKey  String?  @unique @map("idempotency_key")
+  validFlag       Boolean  @default(true) @map("valid_flag")
+  invalidReason   String?  @map("invalid_reason")
+  occurredAt      DateTime @default(now()) @map("occurred_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, occurredAt])
+  @@map("share_intent_events")
+}
+
+model Referral {
+  id            String         @id @default(cuid())
+  referrerId    String         @map("referrer_id")
+  refereeId     String?        @map("referee_id")
+  code          String         @map("code")
+  status        ReferralStatus @default(pending)
+  verifiedAt    DateTime?      @map("verified_at")
+  firstSessionAt DateTime?     @map("first_session_at")
+  fraudScore    Int            @default(0) @map("fraud_score")
+  createdAt     DateTime       @default(now()) @map("created_at")
+
+  referrer Rider  @relation("referrer", fields: [referrerId], references: [id])
+  referee  Rider? @relation("referee", fields: [refereeId], references: [id])
+
+  @@index([referrerId])
+  @@index([code])
+  @@map("referrals")
+}
+
+model ReferralAttribution {
+  id                String    @id @default(cuid())
+  referralCode      String    @map("referral_code")
+  referrerId        String?   @map("referrer_id")
+  referredInstallId String    @map("referred_install_id")
+  referredRiderId   String?   @map("referred_rider_id")
+  clickAt           DateTime? @map("click_at")
+  installAt         DateTime? @map("install_at")
+  otpVerifiedAt     DateTime? @map("otp_verified_at")
+  firstSessionAt    DateTime? @map("first_session_at")
+  status            String    @default("clicked")
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  @@index([referralCode])
+  @@index([referredInstallId])
+  @@map("referral_attributions")
+}
+
+// ─────────────────────────────── Ride / Earnings / Events ───────────────────────────────
+
+model RideSession {
+  id             String            @id @default(cuid())
+  riderId        String            @map("rider_id")
+  platform       Platform
+  startAt        DateTime          @map("start_at")
+  endAt          DateTime?         @map("end_at")
+  startRegionId  String?           @map("start_region_id")
+  endRegionId    String?           @map("end_region_id")
+  locationSource LocationSource    @default(unknown) @map("location_source")
+  status         RideSessionStatus @default(active)
+  idempotencyKey String?           @unique @map("idempotency_key")
+  endIdempotencyKey String?        @unique @map("end_idempotency_key")
+  createdAt      DateTime          @default(now()) @map("created_at")
+
+  rider    Rider           @relation(fields: [riderId], references: [id])
+  earnings EarningsEntry[]
+  events   RideEvent[]
+
+  @@index([riderId, startAt])
+  @@map("ride_sessions")
+}
+
+model RideEvent {
+  id             String   @id @default(cuid())
+  riderId        String   @map("rider_id")
+  sessionId      String?  @map("session_id")
+  platform       Platform
+  eventType      String   @map("event_type")
+  occurredAt     DateTime @map("occurred_at")
+  regionId       String?  @map("region_id")
+  idempotencyKey String?  @unique @map("idempotency_key")
+  createdAt      DateTime @default(now()) @map("created_at")
+
+  rider   Rider        @relation(fields: [riderId], references: [id])
+  session RideSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([riderId, occurredAt])
+  @@map("ride_events")
+}
+
+model EarningsEntry {
+  id             String         @id @default(cuid())
+  sessionId      String?        @map("session_id")
+  riderId        String         @map("rider_id")
+  platform       Platform
+  serviceDate    DateTime       @map("service_date") @db.Date
+  amount         Decimal        @db.Decimal(12, 2)
+  currency       String         @default("INR")
+  source         EarningsSource @default(manual)
+  confidence     Float          @default(1.0)
+  regionId       String?        @map("region_id")
+  idempotencyKey String?        @unique @map("idempotency_key")
+  createdAt      DateTime       @default(now()) @map("created_at")
+
+  rider   Rider        @relation(fields: [riderId], references: [id])
+  session RideSession? @relation(fields: [sessionId], references: [id])
+
+  @@index([riderId, serviceDate])
+  @@index([platform, serviceDate])
+  @@map("earnings_entries")
+}
+
+model RiderEvent {
+  id              String   @id @map("event_id")
+  riderId         String   @map("rider_id")
+  eventType       String   @map("event_type")
+  eventTime       DateTime @map("event_time")
+  sessionId       String?  @map("session_id")
+  deviceId        String?  @map("device_id")
+  appVersion      String?  @map("app_version")
+  platformContext String?  @map("platform_context")
+  metadataJson    Json?    @map("metadata_json")
+  idempotencyKey  String   @unique @map("idempotency_key")
+  ingestedAt      DateTime @default(now()) @map("ingested_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, eventTime])
+  @@index([eventType, eventTime])
+  @@map("rider_events")
+}
+
+model EventDeadLetter {
+  id        String   @id @default(cuid())
+  riderId   String?  @map("rider_id")
+  rawJson   Json     @map("raw_json")
+  reason    String
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@map("event_dead_letter")
+}
+
+model NotificationEvent {
+  id            String   @id @default(cuid())
+  riderId       String   @map("rider_id")
+  appPackage    String   @map("app_package")
+  category      String?
+  occurredAt    DateTime @map("occurred_at")
+  parsedPlatform Platform? @map("parsed_platform")
+  parsedAmount  Decimal? @map("parsed_amount") @db.Decimal(12, 2)
+  sanitizedHash String   @map("sanitized_hash")
+  parserVersion String   @map("parser_version")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, occurredAt])
+  @@map("notification_events")
+}
+
+model LocationPing {
+  id             String         @id @default(cuid())
+  riderId        String         @map("rider_id")
+  sessionId      String?        @map("session_id")
+  geohash        String?
+  accuracy       Float?
+  permissionState LocationSource @default(unknown) @map("permission_state")
+  capturedAt     DateTime       @map("captured_at")
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([riderId, capturedAt])
+  @@map("location_pings")
+}
+
+model DeletionRequest {
+  id          String         @id @default(cuid())
+  riderId     String         @map("rider_id")
+  status      DeletionStatus @default(requested)
+  requestedAt DateTime       @default(now()) @map("requested_at")
+  resolvedAt  DateTime?      @map("resolved_at")
+  notes       String?
+
+  rider Rider @relation(fields: [riderId], references: [id])
+
+  @@index([status])
+  @@map("deletion_requests")
+}
+
+// ─────────────────────────────── Region dimension ───────────────────────────────
+
+model Region {
+  id              String  @id @default(cuid())
+  country         String  @default("IN")
+  state           String?
+  city            String?
+  zone            String?
+  pincode         String?
+  geohash         String?
+  geohashPrecision Int?   @map("geohash_precision")
+  activeFlag      Boolean @default(true) @map("active_flag")
+
+  @@index([city, zone])
+  @@map("regions")
+}
+
+// ─────────────────────────────── Admin / Governance ───────────────────────────────
+
+model AdminUser {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  passwordHash String    @map("password_hash")
+  role         AdminRole @default(support)
+  mfaEnabled   Boolean   @default(true) @map("mfa_enabled")
+  mfaSecret    String?   @map("mfa_secret")
+  status       String    @default("active")
+  lastLoginAt  DateTime? @map("last_login_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  sessions AdminSession[]
+
+  @@map("admin_users")
+}
+
+model AdminSession {
+  id               String    @id @default(cuid())
+  adminId          String    @map("admin_id")
+  refreshTokenHash String    @unique @map("refresh_token_hash")
+  issuedAt         DateTime  @default(now()) @map("issued_at")
+  expiresAt        DateTime  @map("expires_at")
+  revokedAt        DateTime? @map("revoked_at")
+
+  admin AdminUser @relation(fields: [adminId], references: [id])
+
+  @@map("admin_sessions")
+}
+
+model AuditLog {
+  id         String    @id @default(cuid())
+  actorId    String?   @map("actor_id")
+  actorType  ActorType @map("actor_type")
+  action     String
+  targetType String?   @map("target_type")
+  targetId   String?   @map("target_id")
+  beforeJson Json?     @map("before_json")
+  afterJson  Json?     @map("after_json")
+  reason     String?
+  ipHash     String?   @map("ip_hash")
+  requestId  String?   @map("request_id")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+model ExportJob {
+  id            String       @id @default(cuid())
+  adminId       String       @map("admin_id")
+  report        String
+  filtersJson   Json         @map("filters_json")
+  status        ExportStatus @default(pending)
+  rowCount      Int?         @map("row_count")
+  fileKey       String?      @map("file_key")
+  watermarkJson Json?        @map("watermark_json")
+  reason        String?
+  createdAt     DateTime     @default(now()) @map("created_at")
+  completedAt   DateTime?    @map("completed_at")
+
+  @@index([adminId, createdAt])
+  @@map("export_jobs")
+}
+
+model FraudSignal {
+  id           String            @id @default(cuid())
+  riderId      String?           @map("rider_id")
+  signalType   String            @map("signal_type")
+  severity     String            @default("medium")
+  evidenceHash String?           @map("evidence_hash")
+  evidenceJson Json?             @map("evidence_json")
+  reviewStatus FraudReviewStatus @default(open) @map("review_status")
+  reviewedBy   String?           @map("reviewed_by")
+  createdAt    DateTime          @default(now()) @map("created_at")
+  reviewedAt   DateTime?         @map("reviewed_at")
+
+  rider Rider? @relation(fields: [riderId], references: [id])
+
+  @@index([reviewStatus, severity])
+  @@index([riderId])
+  @@map("fraud_signals")
+}
+
+model DataQualityFlag {
+  id          String   @id @default(cuid())
+  riderId     String?  @map("rider_id")
+  subjectType String   @map("subject_type")
+  subjectId   String?  @map("subject_id")
+  flag        String
+  detailsJson Json?    @map("details_json")
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  @@index([flag, createdAt])
+  @@map("data_quality_flags")
+}
+
+model AppConfig {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  valueJson Json     @map("value_json")
+  version   Int      @default(1)
+  updatedBy String?  @map("updated_by")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_config")
+}
+
+model ConfigHistory {
+  id           String   @id @default(cuid())
+  key          String
+  oldValueJson Json?    @map("old_value_json")
+  newValueJson Json     @map("new_value_json")
+  version      Int
+  changedBy    String?  @map("changed_by")
+  changedAt    DateTime @default(now()) @map("changed_at")
+
+  @@index([key, changedAt])
+  @@map("config_history")
+}

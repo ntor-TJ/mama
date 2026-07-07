@@ -1,0 +1,13 @@
+# Default owner
+*                       @mama/full-stack-lead
+
+/backend/               @mama/backend
+/backend/src/modules/auth/        @mama/backend @mama/security
+/backend/src/modules/consent/     @mama/backend @mama/compliance
+/backend/src/modules/fraud/       @mama/backend @mama/security
+/admin/                 @mama/frontend
+/android/               @mama/android
+
+# Compliance-sensitive: require compliance + security review
+/backend/prisma/        @mama/backend @mama/security
+/docs/adr/              @mama/full-stack-lead @mama/compliance

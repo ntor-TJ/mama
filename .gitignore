@@ -1,0 +1,58 @@
+# Dependencies
+node_modules/
+.pnp/
+.pnp.js
+
+# Builds
+dist/
+build/
+.next/
+out/
+*.tsbuildinfo
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Test / coverage
+coverage/
+.nyc_output/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+
+# Prisma
+backend/prisma/*.db
+
+# Android
+android/.gradle/
+android/local.properties
+android/app/build/
+android/build/
+android/captures/
+*.apk
+*.aab
+.cxx/
+
+# Temp
+tmp/
+scratch/
+_Mama_*.txt
+
+# Internal source requirement documents — kept out of the public repo
+Mama_PRD_v2.docx
+Mama_FRD_v2.docx
+Mama_TRD_Architecture_v1.docx
+Mama_Sprint_Plan_and_Development_Guidelines.md

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Network for API sync (TLS enforced in staging/prod). -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- Coarse location only, requested at runtime AFTER prominent disclosure (FRD RA-013/014).
+         App works in reduced mode if denied. Fine location is intentionally NOT requested. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- Biometric app lock (BiometricPrompt / device credential). -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- Notifications post-13 for re-engagement (no sensitive payloads). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!--
+      COMPLIANCE (ADR 0005 / TRD §13):
+      - NO android.permission.BIND_ACCESSIBILITY_SERVICE — the app never automates third-party apps.
+      - NO NotificationListenerService is declared here. The optional, allowlisted, read-only
+        notification parser (TR-008) is gated behind BuildConfig.FF_NOTIFICATION_PARSER (default
+        false) and, if ever enabled for a pilot, is added in a separate, reviewed manifest merge
+        with prominent disclosure — never on by default.
+    -->
+
+    <!-- Query installed ride apps so we can launch them (launch intents only, no control). -->
+    <queries>
+        <package android:name="com.ubercab.driver" />
+        <package android:name="com.olacabs.customer" />
+        <package android:name="com.rapido.passenger" />
+    </queries>
+
+    <application
+        android:name=".MamaApplication"
+        android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Mama"
+        android:usesCleartextTraffic="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:theme="@style/Theme.Mama">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Referral deep link: https://mama.example/r/<code> -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="mama.example" android:pathPrefix="/r/" />
+            </intent-filter>
+        </activity>
+
+        <!-- WorkManager default init; sync worker enqueued from app code. -->
+    </application>
+</manifest>

@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  backend:
+    name: Backend (lint · typecheck · test · migrate)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mama
+          POSTGRES_PASSWORD: mama
+          POSTGRES_DB: mama_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U mama" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://mama:mama@localhost:5432/mama_test
+      REDIS_URL: redis://localhost:6379
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npm --workspace backend run lint
+      - run: npm --workspace backend run typecheck
+      - run: npx --workspace backend prisma generate
+      - run: npx --workspace backend prisma migrate deploy
+      - run: npm --workspace backend run test
+      - run: npm --workspace backend run test:e2e
+
+  admin:
+    name: Admin (lint · typecheck · build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - run: npm --workspace admin run lint
+      - run: npm --workspace admin run build
+
+  security:
+    name: Security (secret scan · dependency audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 20, cache: npm }
+      - run: npm ci
+      - name: Dependency audit
+        run: npm audit --audit-level=high || true
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  android:
+    name: Android (manifest audit · assemble debug)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Manifest audit (no Accessibility service; notif listener gated)
+        run: bash android/scripts/manifest-audit.sh
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+      - name: Install SDK packages
+        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+      - uses: gradle/actions/setup-gradle@v3
+      - name: Assemble devDebug
+        run: cd android && ./gradlew :app:assembleDevDebug --no-daemon --stacktrace
