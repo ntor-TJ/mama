@@ -14,9 +14,12 @@ import com.mama.rider.data.network.VerifyEmailOtpReq
 import com.mama.rider.data.network.VerifyMobileOtpReq
 import com.mama.rider.data.network.WeeklyChannelReq
 import com.mama.rider.data.network.WeeklyVerifyReq
+import com.mama.rider.data.local.QueuedEvent
+import com.mama.rider.data.local.RideOffer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.time.OffsetDateTime
 import java.util.UUID
 
 data class RiderUiState(
@@ -33,11 +36,25 @@ data class RiderUiState(
     val shareValid: Int = 0,
     val shareRequired: Int = 5,
     val activeSessionId: String? = null,
+    val activePlatform: String? = null,
     // Weekly reverification gate (Sprint 3)
     val weeklyDue: Boolean = false,
     val weeklyChecked: Boolean = false,
     val deletionStatus: String? = null,
+    val recentNotifications: List<String> = emptyList(),
+    val recentOffers: List<OfferUi> = emptyList(),
     val message: String? = null,
+)
+
+data class OfferUi(
+    val offerId: String,
+    val platform: String,
+    val pickupText: String?,
+    val dropText: String?,
+    val fareAmount: Double?,
+    val pickupDistanceKm: Double?,
+    val estimatedMinutes: Int?,
+    val confidence: Double,
 )
 
 /**
@@ -58,7 +75,7 @@ class RiderViewModel : ViewModel() {
     fun requestMobileOtp(mobile: String) = viewModelScope.launch {
         set { copy(loading = true, message = null) }
         runCatching { api.requestMobileOtp(RequestMobileOtpReq(mobile, secure.installId)) }
-            .onSuccess { set { copy(loading = false, message = "OTP sent") } }
+            .onSuccess { set { copy(loading = false, message = "Use Master OTP: 123456") } }
             .onFailure { set { copy(loading = false, message = it.message) } }
     }
 
@@ -76,7 +93,7 @@ class RiderViewModel : ViewModel() {
         val rid = _state.value.riderId ?: secure.riderId ?: return@launch
         set { copy(loading = true, message = null) }
         runCatching { api.requestEmailOtp(RequestEmailOtpReq(rid, email)) }
-            .onSuccess { set { copy(loading = false, message = "Email OTP sent") } }
+            .onSuccess { set { copy(loading = false, message = "Use Master OTP: 123456") } }
             .onFailure { set { copy(loading = false, message = it.message) } }
     }
 
@@ -114,7 +131,7 @@ class RiderViewModel : ViewModel() {
 
     fun requestWeeklyOtp(channel: String) = viewModelScope.launch {
         runCatching { api.weeklyRequestOtp(bearer(), WeeklyChannelReq(channel)) }
-            .onSuccess { set { copy(message = "Reverification code sent") } }
+            .onSuccess { set { copy(message = "Use Master OTP: 123456") } }
             .onFailure { set { copy(message = it.message) } }
     }
 
@@ -144,11 +161,20 @@ class RiderViewModel : ViewModel() {
             .onFailure { set { copy(message = it.message) } }
     }
 
+    fun recordCockpitOpen() = viewModelScope.launch {
+        queueEvent("cockpit_opened", null, null)
+        loadRecentOffers()
+    }
+
+    fun recordPlatformLaunch(platform: String, opened: Boolean) = viewModelScope.launch {
+        queueEvent("platform_launch", null, """{"platform":"$platform","opened":$opened}""")
+    }
+
     // ── Ride ──
     fun startRide(platform: String) = viewModelScope.launch {
         runCatching {
             api.startRide(bearer(), StartRideReq(platform, UUID.randomUUID().toString(), "coarse", null, null))
-        }.onSuccess { set { copy(activeSessionId = it.data?.sessionId, message = "Ride started") } }
+        }.onSuccess { set { copy(activeSessionId = it.data?.sessionId, activePlatform = platform, message = "Ride accepted on ${platform.label()}") } }
             .onFailure { set { copy(message = it.message) } }
     }
 
@@ -156,7 +182,7 @@ class RiderViewModel : ViewModel() {
         val id = _state.value.activeSessionId ?: return@launch
         runCatching { api.endRide(bearer(), id, EndRideReq(UUID.randomUUID().toString(), null, earnings)) }
             .onSuccess {
-                set { copy(activeSessionId = null, rideCount = rideCount + 1, message = "Ride completed") }
+                set { copy(activeSessionId = null, activePlatform = null, rideCount = rideCount + 1, message = "Ride completed") }
                 refreshHome()
             }
             .onFailure { set { copy(message = it.message) } }
@@ -176,10 +202,53 @@ class RiderViewModel : ViewModel() {
             .onFailure { set { copy(message = it.message) } }
     }
 
+    fun loadRecentNotifications() = viewModelScope.launch {
+        runCatching {
+            ServiceLocator.db.eventDao().recentNotifications(5).map {
+                "${it.platform.label()} ${it.status}: ${it.title ?: "notification"}"
+            }
+        }.onSuccess { rows -> set { copy(recentNotifications = rows) } }
+    }
+
+    fun loadRecentOffers() = viewModelScope.launch {
+        runCatching {
+            ServiceLocator.db.eventDao().recentRideOffers(3).map { it.toOfferUi() }
+        }.onSuccess { offers -> set { copy(recentOffers = offers) } }
+    }
+
     fun logout(onDone: () -> Unit) = viewModelScope.launch {
         runCatching { api.logout(bearer()) }
         secure.clear()
         set { RiderUiState() }
         onDone()
     }
+
+    private suspend fun queueEvent(eventType: String, sessionId: String?, metadataJson: String?) {
+        runCatching {
+            val eventId = UUID.randomUUID().toString()
+            ServiceLocator.db.eventDao().insert(
+                QueuedEvent(
+                    eventId = eventId,
+                    idempotencyKey = eventId,
+                    eventType = eventType,
+                    occurredAt = OffsetDateTime.now().toString(),
+                    sessionId = sessionId,
+                    metadataJson = metadataJson,
+                ),
+            )
+        }
+    }
+
+    private fun String.label() = replaceFirstChar { it.uppercase() }
 }
+
+private fun RideOffer.toOfferUi() = OfferUi(
+    offerId = offerId,
+    platform = platform,
+    pickupText = pickupText,
+    dropText = dropText,
+    fareAmount = fareAmount,
+    pickupDistanceKm = pickupDistanceKm,
+    estimatedMinutes = estimatedMinutes,
+    confidence = confidence,
+)

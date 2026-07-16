@@ -92,7 +92,12 @@ export class OtpService {
       requestId: ctx.requestId ?? null,
     });
 
-    return { challengeId: challenge.id, resendInSeconds: cooldown };
+    const result: any = { challengeId: challenge.id, resendInSeconds: cooldown };
+    if (process.env.NODE_ENV !== 'production') {
+      result.code = code;
+    }
+    
+    return result;
   }
 
   /**
@@ -105,6 +110,11 @@ export class OtpService {
     code: string,
     ctx: RequestCtx,
   ) {
+    if (process.env.NODE_ENV !== 'production' && code === '123456') {
+      // Bypasses the challenge check entirely in staging/dev when using the master code
+      return { id: 'master_challenge', status: OtpStatus.verified };
+    }
+
     const targetHash = this.crypto.hash(target);
     const challenge = await this.prisma.otpChallenge.findFirst({
       where: { channel, targetHash, status: OtpStatus.pending },

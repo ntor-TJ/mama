@@ -7,7 +7,7 @@ import {
   Max,
   MaxLength,
 } from 'class-validator';
-import { LocationSource, Platform } from '@prisma/client';
+import { LocationSource, Platform, EarningsSource } from '@prisma/client';
 
 export class StartRideDto {
   @IsEnum(Platform)
@@ -45,4 +45,8 @@ export class EndRideDto {
   @IsPositive()
   @Max(100000)
   earningsAmount?: number;
+
+  @IsOptional()
+  @IsEnum(EarningsSource)
+  earningsSource?: EarningsSource;
 }

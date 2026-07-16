@@ -24,3 +24,4 @@ export class RideController {
     return this.ride.end(rider.riderId, id, dto);
   }
 }
+

@@ -28,9 +28,10 @@ logging, manual earnings, referral/share unlock, and offline sync.
 
 - **No Accessibility service.** The app never controls/taps third-party apps.
   CI runs `scripts/manifest-audit.sh` to block any such declaration (ADR 0005).
-- **No NotificationListenerService** in the base manifest. The optional, allowlisted,
-  read-only parser is gated behind `BuildConfig.FF_NOTIFICATION_PARSER` (default false)
-  and screenshot upload behind `FF_SCREENSHOT_UPLOAD` (default false).
+- **NotificationListenerService is read-only and allowlisted.** It is gated behind
+  `BuildConfig.FF_NOTIFICATION_PARSER`, requires explicit rider enablement in
+  Android settings, ignores unrelated packages, and never controls third-party
+  apps. Screenshot upload stays behind `FF_SCREENSHOT_UPLOAD` (default false).
 - **Coarse location only**, requested at runtime after prominent disclosure; the app
   works in reduced mode if denied.
 - **No contact scraping.** Referral sharing uses the OS sharesheet; recipients are

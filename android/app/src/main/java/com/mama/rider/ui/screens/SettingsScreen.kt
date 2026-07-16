@@ -2,6 +2,7 @@ package com.mama.rider.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,6 +14,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -21,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.mama.rider.BuildConfig
+import com.mama.rider.notifications.NotificationAccess
 import com.mama.rider.ui.RiderViewModel
 
 /**
@@ -33,6 +37,9 @@ fun SettingsScreen(vm: RiderViewModel, onBack: () -> Unit, onLoggedOut: () -> Un
     val state by vm.state.collectAsState()
     val context = LocalContext.current
     var confirmDelete by remember { mutableStateOf(false) }
+    var notificationAccessEnabled by remember { mutableStateOf(NotificationAccess.isEnabled(context)) }
+
+    LaunchedEffect(Unit) { vm.loadRecentNotifications() }
 
     fun openUrl(url: String) =
         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -55,6 +62,37 @@ fun SettingsScreen(vm: RiderViewModel, onBack: () -> Unit, onLoggedOut: () -> Un
         Text("Privacy & terms", style = MaterialTheme.typography.titleMedium)
         OutlinedButton(onClick = { openUrl("https://mama.example/privacy") }) { Text("Privacy Notice") }
         OutlinedButton(onClick = { openUrl("https://mama.example/terms") }) { Text("Terms") }
+
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Ride app notifications", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (BuildConfig.FF_NOTIFICATION_PARSER) {
+                        "Optional. Mama reads only allowlisted ride-app notifications to prepare offer cards."
+                    } else {
+                        "Disabled in this build."
+                    },
+                )
+                Text("Status: ${if (notificationAccessEnabled) "enabled" else "not enabled"}")
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        enabled = BuildConfig.FF_NOTIFICATION_PARSER,
+                        onClick = {
+                            NotificationAccess.openSettings(context)
+                            notificationAccessEnabled = NotificationAccess.isEnabled(context)
+                        },
+                    ) { Text("Open access settings") }
+                    OutlinedButton(onClick = {
+                        notificationAccessEnabled = NotificationAccess.isEnabled(context)
+                        vm.loadRecentNotifications()
+                    }) { Text("Refresh") }
+                }
+                if (state.recentNotifications.isNotEmpty()) {
+                    Text("Recent allowed notifications", style = MaterialTheme.typography.labelLarge)
+                    state.recentNotifications.forEach { Text(it) }
+                }
+            }
+        }
 
         Text("Danger zone", style = MaterialTheme.typography.titleMedium)
         if (!confirmDelete) {

@@ -16,6 +16,9 @@ object PlatformLauncher {
         "rapido" to "com.rapido.passenger",
     )
 
+    fun platformForPackage(packageName: String): String? =
+        packages.entries.firstOrNull { it.value == packageName }?.key
+
     fun isInstalled(context: Context, platform: String): Boolean {
         val pkg = packages[platform] ?: return false
         return try {

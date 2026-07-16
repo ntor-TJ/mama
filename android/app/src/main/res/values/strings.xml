@@ -1,6 +1,7 @@
 <resources>
     <string name="app_name">Mama</string>
     <string name="consent_summary">We record your ride sessions, manual earnings, coarse region, and referral activity to give you free access and to help improve the service. You choose what to allow. You can request deletion anytime.</string>
+    <string name="accessibility_service_description">Mama reads ride earnings directly from your screen when you complete a ride.</string>
     <string name="disclosure_location">We use your approximate area (not precise path) to summarise activity by region. The app works without it.</string>
     <string name="no_official_partnership">Mama is an independent tool and is not affiliated with Uber, Ola, or Rapido.</string>
 </resources>

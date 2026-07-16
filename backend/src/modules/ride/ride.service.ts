@@ -115,7 +115,7 @@ export class RideService {
           serviceDate: endAt,
           amount: new Prisma.Decimal(dto.earningsAmount),
           currency: 'INR',
-          source: EarningsSource.manual,
+          source: dto.earningsSource ?? EarningsSource.manual,
           regionId: dto.regionId ?? session.startRegionId,
         },
       });

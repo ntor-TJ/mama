@@ -13,6 +13,7 @@ import com.mama.rider.data.ServiceLocator
 import com.mama.rider.data.network.ApiClient
 import com.mama.rider.data.network.BatchEvent
 import com.mama.rider.data.network.EventsBatchReq
+import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
@@ -36,6 +37,7 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
                 occurredAt = it.occurredAt,
                 idempotencyKey = it.idempotencyKey,
                 sessionId = it.sessionId,
+                metadata = it.metadataJson?.toMetadataMap(),
             )
         }
         return try {
@@ -59,6 +61,11 @@ class SyncWorker(appContext: Context, params: WorkerParameters) :
             Result.retry()
         }
     }
+}
+
+private fun String.toMetadataMap(): Map<String, Any?> {
+    val json = JSONObject(this)
+    return json.keys().asSequence().associateWith { key -> json.opt(key) }
 }
 
 object SyncScheduler {

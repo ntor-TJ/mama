@@ -36,10 +36,13 @@ android {
 
     flavorDimensions += "env"
     productFlavors {
-        create("dev") { dimension = "env" }
+        create("dev") {
+            dimension = "env"
+            buildConfigField("boolean", "FF_NOTIFICATION_PARSER", "true")
+        }
         create("staging") {
             dimension = "env"
-            buildConfigField("String", "API_BASE", "\"https://staging-api.mama.example/v1\"")
+            buildConfigField("String", "API_BASE", "\"http://10.10.8.176:3000/v1\"")
         }
         create("prod") {
             dimension = "env"
